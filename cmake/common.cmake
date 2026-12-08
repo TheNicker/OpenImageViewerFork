@@ -1,5 +1,3 @@
-include("${CMAKE_CURRENT_LIST_DIR}/CMakeSupport/cmake/GitMetadata.cmake")
-
 function (setCommonCompileParameters)
 if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
     if (CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" OR CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")

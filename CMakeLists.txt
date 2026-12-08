@@ -15,6 +15,14 @@ if (CMAKE_CROSSCOMPILING)
     message("Cross compiling: Host: ${CMAKE_HOST_SYSTEM_NAME}, Target: ${CMAKE_SYSTEM_NAME}")
 endif()
 
+set(CMAKESUPPORT_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/cmake/CMakeSupport" CACHE PATH
+    "CMakeSupport source checkout")
+if(NOT EXISTS "${CMAKESUPPORT_SOURCE_DIR}/cmake/GitMetadata.cmake" OR
+   NOT EXISTS "${CMAKESUPPORT_SOURCE_DIR}/cmake/DependencyResolver.cmake")
+    message(FATAL_ERROR "CMAKESUPPORT_SOURCE_DIR must contain the GitMetadata and DependencyResolver modules")
+endif()
+include("${CMAKESUPPORT_SOURCE_DIR}/cmake/GitMetadata.cmake")
+include("${CMAKESUPPORT_SOURCE_DIR}/cmake/DependencyResolver.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/cmake/common.cmake")
 set(CMAKE_CXX_STANDARD 26)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
