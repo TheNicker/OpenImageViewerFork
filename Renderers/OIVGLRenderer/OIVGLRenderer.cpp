@@ -4,6 +4,11 @@
 
 #include <ImageUtil/ImageUtil.h>
 
+#if defined(__linux__)
+    #include <LLUtils/Logging/Logger.h>
+
+    #include <fstream>
+#endif
 #include <stdexcept>
 
 namespace OIV
@@ -142,13 +147,36 @@ void main()
         glGenVertexArrays(1, &fVertexArray);
         glBindVertexArray(fVertexArray);
 
-        fProgram          = std::make_unique<GLGpuProgram>(VertexShader, FragmentShader);
+        fProgram = std::make_unique<GLGpuProgram>(VertexShader, FragmentShader);
+#if defined(__linux__)
+        // On VirtualBox SVGA3D, prolonged pan/zoom can blank image draws while clears and a
+        // constant-color shader still work. glFinish also helped in a trial, suggesting a possible
+        // driver timing issue, but this is unconfirmed. Separate programs avoid a per-frame GPU
+        // synchronization point and are a less intrusive mitigation; no specific driver fault is known.
+        if (fSelectedAdapter.name.starts_with("SVGA3D"))
+        {
+            std::ifstream productName("/sys/class/dmi/id/product_name");
+            std::string product;
+            if (std::getline(productName, product) && product == "VirtualBox")
+            {
+                // Keep image and overlay uniforms on separate program objects on VirtualBox SVGA3D.
+                fOverlayProgram = std::make_unique<GLGpuProgram>(VertexShader, FragmentShader);
+                fOverlayProgram->Bind();
+                fOverlayProgram->SetUniform1I("imageTexture", 0);
+                const auto category = LLUtils::Logger::RegisterCategory("Renderer.OpenGL");
+                LL_LOG(category, LLUtils::LogLevel::Info,
+                       "Using separate OpenGL image and overlay programs for VirtualBox SVGA3D");
+            }
+        }
+#endif
         fSelectionProgram = std::make_unique<GLGpuProgram>(VertexShader, SelectionFragmentShader);
         fQuad             = std::make_unique<Quad>();
 
         fQuad->Bind();
-        for (const GLGpuProgram* program : {fProgram.get(), fSelectionProgram.get()})
+        for (const GLGpuProgram* program : {fProgram.get(), fSelectionProgram.get(), fOverlayProgram.get()})
         {
+            if (program == nullptr)
+                continue;
             const GLint positionAttribute = glGetAttribLocation(program->GetProgram(), "position");
             glVertexAttribPointer(positionAttribute, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
             glEnableVertexAttribArray(positionAttribute);
@@ -179,11 +207,11 @@ void main()
 
         // GLEW can leave GL_INVALID_ENUM behind while probing a compatibility context.
         glGetError();
-        const auto* vendor   = reinterpret_cast<const char*>(glGetString(GL_VENDOR));
-        const auto* renderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
-        fSelectedAdapter     = {.name         = renderer ? renderer : "",
-                                .acceleration = ClassifyGLAcceleration(vendor ? vendor : "", renderer ? renderer : "")};
-        const auto* version  = reinterpret_cast<const char*>(glGetString(GL_VERSION));
+        const auto* vendor          = reinterpret_cast<const char*>(glGetString(GL_VENDOR));
+        const auto* renderer        = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
+        fSelectedAdapter            = {.name         = renderer ? renderer : "",
+                                       .acceleration = ClassifyGLAcceleration(vendor ? vendor : "", renderer ? renderer : "")};
+        const auto* version         = reinterpret_cast<const char*>(glGetString(GL_VERSION));
         fSelectedAdapter.apiVersion = version ? version : "";
         PrepareResources();
     }
@@ -273,7 +301,11 @@ void main()
                                            : record.properties.filterType;
         entry.texture->SetFilter(filter == OIV::FilterType::None ? GL_NEAREST : GL_LINEAR);
         entry.texture->Bind();
-        UpdateGpuParams(entry, record);
+        const GLGpuProgram& imageProgram = fOverlayProgram &&
+                                                   record.properties.imageRenderMode == ImageRenderMode::Overlay
+                                               ? *fOverlayProgram
+                                               : *fProgram;
+        UpdateGpuParams(imageProgram, entry, record);
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     }
 
@@ -312,26 +344,27 @@ void main()
 #endif
     }
 
-    void OIVGLRenderer::UpdateGpuParams(const ImageEntry& entry, const RenderImageRecord& record) const
+    void OIVGLRenderer::UpdateGpuParams(const GLGpuProgram& program, const ImageEntry& entry,
+                                        const RenderImageRecord& record) const
     {
         const LLUtils::PointF64 scale    = record.properties.scale;
         const LLUtils::PointF64 position = record.properties.position;
 
-        fProgram->Bind();
-        fProgram->SetUniform2F("viewportSize", fViewportSize[0], fViewportSize[1]);
-        fProgram->SetUniform2F("imageSize", static_cast<float>(entry.width), static_cast<float>(entry.height));
-        fProgram->SetUniform2F("imageScale", static_cast<float>(scale.x), static_cast<float>(scale.y));
-        fProgram->SetUniform2F("imageOffset", static_cast<float>(position.x), static_cast<float>(position.y));
-        fProgram->SetUniform4F("backgroundColor1", fBackgroundColors[0].data());
-        fProgram->SetUniform4F("backgroundColor2", fBackgroundColors[1].data());
-        fProgram->SetUniform4F("transparencyColor1", fTransparencyColors[0].data());
-        fProgram->SetUniform4F("transparencyColor2", fTransparencyColors[1].data());
-        fProgram->SetUniform1F("opacity", static_cast<float>(record.properties.opacity));
-        fProgram->SetUniform1F("exposure", fExposure);
-        fProgram->SetUniform1F("colorOffset", fOffset);
-        fProgram->SetUniform1F("gamma", fGamma);
-        fProgram->SetUniform1F("saturation", fSaturation);
-        fProgram->SetUniform1I("imageRenderMode", static_cast<int>(record.properties.imageRenderMode));
-        fProgram->SetUniform1I("showGrid", fShowGrid ? 1 : 0);
+        program.Bind();
+        program.SetUniform2F("viewportSize", fViewportSize[0], fViewportSize[1]);
+        program.SetUniform2F("imageSize", static_cast<float>(entry.width), static_cast<float>(entry.height));
+        program.SetUniform2F("imageScale", static_cast<float>(scale.x), static_cast<float>(scale.y));
+        program.SetUniform2F("imageOffset", static_cast<float>(position.x), static_cast<float>(position.y));
+        program.SetUniform4F("backgroundColor1", fBackgroundColors[0].data());
+        program.SetUniform4F("backgroundColor2", fBackgroundColors[1].data());
+        program.SetUniform4F("transparencyColor1", fTransparencyColors[0].data());
+        program.SetUniform4F("transparencyColor2", fTransparencyColors[1].data());
+        program.SetUniform1F("opacity", static_cast<float>(record.properties.opacity));
+        program.SetUniform1F("exposure", fExposure);
+        program.SetUniform1F("colorOffset", fOffset);
+        program.SetUniform1F("gamma", fGamma);
+        program.SetUniform1F("saturation", fSaturation);
+        program.SetUniform1I("imageRenderMode", static_cast<int>(record.properties.imageRenderMode));
+        program.SetUniform1I("showGrid", fShowGrid ? 1 : 0);
     }
 }  // namespace OIV

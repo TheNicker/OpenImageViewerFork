@@ -56,13 +56,16 @@ namespace OIV
         void DrawSelectionRect() const;
         void PrepareResources();
         void RenderImages(const RenderFrame& frame, OIV::ImageRenderMode renderMode);
-        void UpdateGpuParams(const ImageEntry& entry, const RenderImageRecord& record) const;
+        void UpdateGpuParams(const GLGpuProgram& program, const ImageEntry& entry,
+                             const RenderImageRecord& record) const;
         void UpdateViewportSize(int width, int height);
 
         // Owned graphics context, released before the native canvas is destroyed.
         GLContext fContext;
         // Owned main-image and overlay shader program.
         GLGpuProgramUniquePtr fProgram;
+        // Separate uniform state for overlays on VirtualBox SVGA3D guests.
+        GLGpuProgramUniquePtr fOverlayProgram;
         // Owned selection shader program.
         GLGpuProgramUniquePtr fSelectionProgram;
         // Owned fullscreen quad geometry.
